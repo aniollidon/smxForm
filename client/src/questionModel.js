@@ -157,6 +157,7 @@ export function toPayload(d) {
       p.config = { variables: d.vars.map((v) => ({
         name: v.name.trim(), mode: v.mode || 'range', min: Number(v.min), max: Number(v.max), decimals: Number(v.decimals),
         ...(v.mode === 'list' ? { values: lines(v.values).map((value) => Number(value.replace(',', '.'))) } : {}),
+        ...(v.mode !== 'list' && v.step != null && v.step !== '' ? { step: Number(v.step) } : {}),
       })), numericAnswer: !!d.numericAnswer };
       p.answerKey = { formula: d.formula.trim(), tolerance: Number(d.tolerance) || 0, toleranceType: d.toleranceType };
       break;
@@ -219,6 +220,13 @@ export function validateDraft(d) {
           if (![v.min, v.max].every((n) => v.min !== '' && v.max !== '' && Number.isFinite(Number(n)))) return `Rang invàlid a {${v.name}}`;
           if (Number(v.min) > Number(v.max)) return `A {${v.name}} el mínim supera el màxim`;
           if (!Number.isInteger(Number(v.decimals)) || v.decimals < 0 || v.decimals > 10) return `Decimals invàlids a {${v.name}}`;
+          if (v.step != null && v.step !== '') {
+            const min = Number(v.min), max = Number(v.max), step = Number(v.step), decimals = Number(v.decimals);
+            if (!Number.isFinite(step) || step <= 0) return `El salt de {${v.name}} ha de ser un nombre positiu`;
+            const scale = 10 ** decimals;
+            const scaled = [min, max, step].map((n) => Math.round(n * scale));
+            if (![min, max, step].every((n) => Number(n.toFixed(decimals)) === n) || !scaled.every(Number.isSafeInteger) || !Number.isSafeInteger(scaled[1] - scaled[0]) || Math.floor((scaled[1] - scaled[0]) / scaled[2]) >= 2 ** 32) return `Rang o salt invàlid a {${v.name}}: comprova els decimals i la mida del rang`;
+          }
         }
       }
       if (!d.formula.trim()) return 'Indica la fórmula de la resposta';

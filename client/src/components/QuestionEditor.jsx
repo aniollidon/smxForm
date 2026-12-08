@@ -211,12 +211,14 @@ export default function QuestionEditor({ initial, onSave, onCancel, linkChoices 
                     <label>Mínim <input type="number" step="any" style={{ width: 100 }} value={v.min} onChange={(e) => setVar({ min: e.target.value })} /></label>
                     <label>Màxim <input type="number" step="any" style={{ width: 100 }} value={v.max} onChange={(e) => setVar({ max: e.target.value })} /></label>
                     <label>Decimals <input type="number" min="0" max="10" style={{ width: 70 }} value={v.decimals} onChange={(e) => setVar({ decimals: e.target.value })} /></label>
+                    <label>Salt (opcional) <input type="number" min="0" step="any" style={{ width: 100 }} value={v.step ?? ''} onChange={(e) => setVar({ step: e.target.value })} /></label>
                   </>
                 )}
                 {d.vars.length > 1 && <button className="secondary" onClick={() => set({ vars: d.vars.filter((_, j) => j !== i) })}>✕</button>}
               </div>
             );
           })}
+          <p className="muted">Amb salt, els valors comencen al mínim i augmenten segons el salt sense superar el màxim. Deixa'l buit per mantenir la generació habitual.</p>
           {d.vars.length < 20 && <button className="secondary" onClick={() => set({ vars: [...d.vars, { name: '', mode: 'range', min: 1, max: 10, decimals: 0, values: '' }] })}>+ Variable</button>}
           <label>Fórmula de la resposta correcta (p. ex. {'{a}*{b}/2'}; admet + - * / % ** i funcions com sqrt, pow, abs, round, sin, cos, log, pi)
             <input type="text" maxLength={500} value={d.formula} onChange={(e) => set({ formula: e.target.value })} />

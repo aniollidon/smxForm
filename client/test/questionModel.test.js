@@ -48,6 +48,21 @@ test('calculated question drafts preserve list generation and legacy ranges', ()
   assert.equal(legacy.vars[0].mode, 'range');
   assert.equal(fromQuestion({ ...toPayload(draft), id: 2, config: { variables: draft.vars.map((variable) => ({ ...variable, values: [] })) } }).numericAnswer, true);
 });
+
+test('calculated range steps round-trip and validate against decimal precision', () => {
+  const draft = { ...emptyDraft('CALCULATED'), text: 'Valor {a}', formula: '{a}' };
+  draft.vars[0] = { name: 'a', mode: 'range', min: '0.1', max: '0.5', decimals: 1, step: '0.2' };
+  assert.equal(validateDraft(draft), null);
+  const payload = toPayload(draft);
+  assert.equal(payload.config.variables[0].step, 0.2);
+  assert.equal(fromQuestion({ ...payload, id: 1 }).vars[0].step, 0.2);
+  for (const step of ['0', '-1', '0.01', 'abc']) {
+    assert.match(validateDraft({ ...draft, vars: [{ ...draft.vars[0], step }] }), /salt/i);
+  }
+  assert.match(validateDraft({ ...draft, vars: [{ ...draft.vars[0], max: 0.55 }] }), /salt/i);
+  assert.equal('step' in toPayload({ ...draft, vars: [{ ...draft.vars[0], step: '' }] }).config.variables[0], false);
+  assert.equal('step' in toPayload({ ...draft, vars: [{ ...draft.vars[0], mode: 'list', values: '1' }] }).config.variables[0], false);
+});
 test('fill-in-the-blanks drafts map each blank to its accepted alternatives', () => {
   const draft = { ...emptyDraft('FILL_BLANKS'), text: 'Un batch petit dona ___ actualitzacions i ___.', blanks: ['més | mes', 'soroll'] };
   assert.equal(validateDraft(draft), null);

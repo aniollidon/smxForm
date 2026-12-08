@@ -44,6 +44,40 @@ test('list variables choose a configured value without rounding', () => {
   assert.match(validateDefinition('x', { variables: [{ name: 'x', mode: 'list', values: [] }] }, { formula: '{x}' }), /Llista invàlida/);
 });
 
+test('range steps generate only reachable values and use the same value in the text and formula', () => {
+  const stepped = {
+    ...question,
+    text: 'Valor {x}; doble {=2*{x}}',
+    config: { variables: [{ name: 'x', min: 100, max: 500, decimals: 0, step: 100 }] },
+    answerKey: { formula: '{x}*2' },
+  };
+  const values = new Set();
+  for (let seed = 0; seed < 100; seed++) {
+    const result = instantiate(stepped, seed);
+    values.add(result.values.x);
+    assert.equal(result.expected, result.values.x * 2);
+    assert.equal(result.text, `Valor ${result.values.x}; doble ${result.expected}`);
+    assert.deepEqual(instantiate(stepped, seed), result);
+  }
+  assert.deepEqual([...values].sort((a, b) => a - b), [100, 200, 300, 400, 500]);
+  assert.equal(validateDefinition(stepped.text, stepped.config, stepped.answerKey), null);
+
+  stepped.config.variables[0] = { name: 'x', min: -0.3, max: 0.4, decimals: 1, step: 0.2 };
+  const decimalValues = new Set(Array.from({ length: 100 }, (_, seed) => instantiate(stepped, seed).values.x));
+  assert.deepEqual([...decimalValues].sort((a, b) => a - b), [-0.3, -0.1, 0.1, 0.3]);
+  stepped.config.variables[0] = { name: 'x', min: 2, max: 2, decimals: 0, step: 10 };
+  assert.equal(instantiate(stepped, 1).values.x, 2);
+});
+
+test('range steps require positive values compatible with decimals and safe range sizes', () => {
+  const check = (v) => validateDefinition('Valor {x}', { variables: [{ name: 'x', min: 0, max: 1, decimals: 1, ...v }] }, { formula: '{x}' });
+  for (const step of [0, -1, Infinity, 0.01]) assert.match(check({ step }), /salt/i);
+  assert.match(check({ min: 0.05, step: 0.1 }), /salt/i);
+  assert.match(check({ max: 0.15, step: 0.1 }), /salt/i);
+  assert.match(check({ max: 1e10, step: 0.1 }), /salt/i);
+  assert.equal(check({ step: 0.1 }), null);
+});
+
 test('grades numeric answers with tolerance and decimal comma', () => {
   const { expected } = instantiate(question, 77);
   const grade = (v) => scoreQuestion({ ...question, seed: 77 }, v).score;
