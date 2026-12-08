@@ -17,7 +17,7 @@ export function ImageWithPoints({ src, points = [], onClick, alt = 'Imatge de la
   );
 }
 
-export default function QuestionInput({ q, value, onChange, attemptId, fileName, onFile, disabled, pasteBlockedField, onPasteBlocked, numericErrors = [] }) {
+export default function QuestionInput({ q, value, onChange, attemptId, fileName, onFile, disabled, selectsEnabled = false, pasteBlockedField, onPasteBlocked, numericErrors = [] }) {
   const c = q.config;
   const { alert } = usePrompt();
   const onPaste = (field) => (event) => {
@@ -82,7 +82,7 @@ export default function QuestionInput({ q, value, onChange, attemptId, fileName,
               <tr key={l.id}>
                 <td>{l.text}</td>
                 <td>
-                  <select disabled={disabled} value={v[l.id] ?? ''} onChange={(e) => onChange({ ...v, [l.id]: e.target.value })}>
+                  <select disabled={disabled && !selectsEnabled} value={v[l.id] ?? ''} onChange={(e) => onChange({ ...v, [l.id]: e.target.value })}>
                     <option value="">—</option>
                     {c.right.map((r) => <option key={r.id} value={r.id}>{r.text}</option>)}
                   </select>
@@ -147,7 +147,7 @@ export default function QuestionInput({ q, value, onChange, attemptId, fileName,
             <div className="row" key={p.id}>
               <span className="badge">{i + 1}</span>
               {c.labels ? (
-                <select disabled={disabled} aria-invalid={numericErrors.includes(p.id) || undefined} value={v[p.id] ?? ''} onChange={(e) => onChange({ ...v, [p.id]: e.target.value })}>
+                <select disabled={disabled && !selectsEnabled} aria-invalid={numericErrors.includes(p.id) || undefined} value={v[p.id] ?? ''} onChange={(e) => onChange({ ...v, [p.id]: e.target.value })}>
                   <option value="">—</option>
                   {c.labels.filter((label) => !p.numeric || isNumericAnswer(label)).map((label) => <option key={label} value={label}>{label}</option>)}
                 </select>

@@ -15,6 +15,7 @@ export default function QuizPreview() {
   const key = id || slug;
   const [seed, setSeed] = useState(randomSeed);
   const [page, setPage] = useState(0);
+  const [previewAnswers, setPreviewAnswers] = useState({});
   const endpoint = `${id ? `/api/teacher/quizzes/${id}` : `/api/teacher/quizzes/by-slug/${slug}`}?seed=${seed}`;
   const { data: quiz, isLoading, error } = useQuery({ queryKey: ['quiz-preview', key, seed], queryFn: () => api(endpoint) });
 
@@ -49,7 +50,13 @@ export default function QuizPreview() {
             </div>
             {question.type !== 'IMAGE_LABEL' && question.imageUrl && <img className="preview-question-image" src={fileUrl(question.imageUrl)} alt="" />}
             <div className="question-response">
-              <QuestionInput q={question} value={question.type === 'MCQ' ? [] : undefined} disabled />
+              <QuestionInput
+                q={question}
+                value={previewAnswers[question.id] ?? (question.type === 'MCQ' ? [] : undefined)}
+                onChange={(value) => setPreviewAnswers((answers) => ({ ...answers, [question.id]: value }))}
+                selectsEnabled
+                disabled
+              />
             </div>
           </div>
         )}
