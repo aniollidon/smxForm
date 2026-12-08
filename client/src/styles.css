@@ -2,7 +2,7 @@
   font-family: Inter, 'Helvetica Neue', sans-serif;
   color: #f2f0ed;
   background: #1c1c1c;
-  font-synthesis: none;
+  font-synthesis: style;
   text-rendering: optimizeLegibility;
   --ink: #1c1c1c;
   --paper: #f2f0ed;
