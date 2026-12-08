@@ -42,7 +42,6 @@ export default function QuestionEditor({ initial, onSave, onCancel, linkChoices 
     <div className="card stack question-editor-card">
       <b>{TYPE_LABELS[d.type]}</b>
       <label>Enunciat<textarea value={d.text} onChange={(e) => set({ text: e.target.value })} /></label>
-      <p className="muted">Admet Markdown. Per acolorir codi, indica’n el llenguatge al bloc, per exemple <code>```python</code>.</p>
       <div className="row">
         <label>Punts <input type="number" min="0" step="0.25" value={d.points} onChange={(e) => set({ points: e.target.value })} /></label>
         <label><input type="checkbox" checked={d.required} onChange={(e) => set({ required: e.target.checked })} /> Obligatòria</label>
