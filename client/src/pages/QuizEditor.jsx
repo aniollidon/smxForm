@@ -14,6 +14,7 @@ import { usePrompt } from '../components/PromptProvider.jsx';
 import ExportProgressDialog from '../components/ExportProgressDialog.jsx';
 import AiGradingPanel from '../components/AiGradingPanel.jsx';
 import { useExportJob } from '../useExportJob.js';
+import MarkdownText from '../components/MarkdownText.jsx';
 
 const toLocal = (iso) => (iso ? new Date(new Date(iso) - new Date(iso).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
 const pad = (n) => String(n).padStart(2, '0');
@@ -545,7 +546,7 @@ export default function QuizEditor() {
     <div id={`quiz-question-${q.id}`} className={`${inGroup ? 'group-member' : 'card'} row between quiz-question-row`}>
       <div className="quiz-question-summary">
         <span className="badge quiz-question-type">{TYPE_LABELS[q.type]}</span>
-        <div className="review-question-title"><span className="review-question-number">{String(numberOf.get(q.id)).padStart(2, '0')}</span><span className="quiz-question-prompt">{q.text.slice(0, 100)} <span className="muted">({formatGrade(q.points)} pt{q.required ? ', obligatòria' : ''})</span></span></div>
+        <div className="review-question-title"><span className="review-question-number">{String(numberOf.get(q.id)).padStart(2, '0')}</span><MarkdownText className="quiz-question-prompt">{q.text}</MarkdownText><span className="muted">({formatGrade(q.points)} pt{q.required ? ', obligatòria' : ''})</span></div>
       </div>
       <div className="row quiz-question-actions">
         {React.Children.toArray(controls)}

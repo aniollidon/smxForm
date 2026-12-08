@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { usePrompt } from './PromptProvider.jsx';
+import MarkdownText from './MarkdownText.jsx';
 
 export default function AiGradingPanel({ quizId, pendingReview }) {
   const qc = useQueryClient();
@@ -67,7 +68,7 @@ export default function AiGradingPanel({ quizId, pendingReview }) {
           {job.questions.length > 0 && <ul className="ai-grading-results">
             {job.questions.map((question) => (
               <li key={question.id}>
-                <Link to={`/t/quiz/${quizId}/question/${question.id}/answers`}>Pregunta {question.number}: {question.text.slice(0, 100)}</Link>
+                <Link to={`/t/quiz/${quizId}/question/${question.id}/answers`}>Pregunta {question.number}: <MarkdownText className="ai-grading-question">{question.text}</MarkdownText></Link>
                 <span>{question.state === 'waiting' ? 'Pendent' : question.state === 'running' ? 'Avaluant' : `${question.graded} avaluades · ${question.skipped} omeses · ${question.failed} amb error`}</span>
                 {question.detail && <span className={question.state === 'error' ? 'error' : 'muted'}>{question.detail}</span>}
               </li>
