@@ -130,6 +130,13 @@ function generateValues(variables, seed, salt) {
   for (const v of variables) {
     if (v.mode === 'list') {
       values[v.name] = v.values[Math.floor(r() * v.values.length)];
+    } else if (v.step !== undefined) {
+      const scale = 10 ** v.decimals;
+      const min = Math.round(v.min * scale);
+      const max = Math.round(v.max * scale);
+      const step = Math.round(v.step * scale);
+      const count = Math.floor((max - min) / step) + 1;
+      values[v.name] = (min + Math.floor(r() * count) * step) / scale;
     } else {
       const raw = v.min + r() * (v.max - v.min);
       values[v.name] = Math.min(v.max, Math.max(v.min, Number(raw.toFixed(v.decimals))));
@@ -208,7 +215,15 @@ function validateDefinition(text, config, key) {
     names.add(v.name);
     if (v.mode === 'list') {
       if (!Array.isArray(v.values) || v.values.length < 1 || v.values.length > 100 || !v.values.every(Number.isFinite)) return `Llista invàlida a {${v.name}}: indica d'1 a 100 nombres`;
-    } else if (v.min > v.max) return `Rang invàlid a {${v.name}}: el mínim supera el màxim`;
+    } else {
+      if (v.min > v.max) return `Rang invàlid a {${v.name}}: el mínim supera el màxim`;
+      if (v.step !== undefined) {
+        if (!Number.isFinite(v.step) || v.step <= 0) return `El salt de {${v.name}} ha de ser un nombre positiu`;
+        const scale = 10 ** v.decimals;
+        const scaled = [v.min, v.max, v.step].map((n) => Math.round(n * scale));
+        if (![v.min, v.max, v.step].every((n) => Number(n.toFixed(v.decimals)) === n) || !scaled.every(Number.isSafeInteger) || !Number.isSafeInteger(scaled[1] - scaled[0]) || Math.floor((scaled[1] - scaled[0]) / scaled[2]) >= 2 ** 32) return `Rang o salt invàlid a {${v.name}}: comprova els decimals i la mida del rang`;
+      }
+    }
   }
   if (!key.formula || !key.formula.trim()) return 'Indica la fórmula de la resposta';
   try {

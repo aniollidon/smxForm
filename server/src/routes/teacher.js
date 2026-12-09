@@ -45,6 +45,7 @@ const configSchemas = {
       min: z.number().finite().optional(),
       max: z.number().finite().optional(),
       decimals: z.number().int().min(0).max(10).default(0),
+      step: z.number().finite().positive().optional(),
       values: z.array(z.number().finite()).max(100).default([]),
     }).superRefine((variable, ctx) => {
       if (variable.mode === 'range' && (variable.min === undefined || variable.max === undefined)) {

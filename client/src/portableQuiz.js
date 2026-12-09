@@ -242,12 +242,12 @@ export function importQuestionToDraft(question) {
       requireValue(question.variables.every((v) => {
         if (typeof v.name !== 'string' || !['range', 'list'].includes(v.mode ?? 'range')) return false;
         if ((v.mode ?? 'range') === 'list') return Array.isArray(v.values) && v.values.length >= 1 && v.values.length <= 100 && v.values.every(Number.isFinite);
-        return Number.isFinite(v.min) && Number.isFinite(v.max) && Number.isInteger(v.decimals ?? 0) && (v.decimals ?? 0) >= 0 && (v.decimals ?? 0) <= 10;
+        return Number.isFinite(v.min) && Number.isFinite(v.max) && Number.isInteger(v.decimals ?? 0) && (v.decimals ?? 0) >= 0 && (v.decimals ?? 0) <= 10 && (v.step === undefined || Number.isFinite(v.step));
       }), 'CALCULATED: cada variable necessita un rang vàlid o una llista d’1 a 100 nombres.');
       requireValue(typeof question.formula === 'string' && question.formula.trim() && question.formula.length <= 500, 'CALCULATED: «formula» ha de ser text de fins a 500 caràcters.');
       requireValue(Number.isFinite(question.tolerance ?? 0) && (question.tolerance ?? 0) >= 0 && ['nominal', 'relative'].includes(question.toleranceType ?? 'nominal'), 'CALCULATED: «tolerance» ha de ser ≥ 0 i «toleranceType» «nominal» o «relative».');
       requireValue(typeof (question.numericAnswer ?? true) === 'boolean', 'CALCULATED: «numericAnswer» ha de ser booleà.');
-      draft = { ...base, vars: question.variables.map((v) => ({ name: v.name, mode: v.mode ?? 'range', min: v.min ?? Math.min(...(v.values || [1])), max: v.max ?? Math.max(...(v.values || [10])), decimals: v.decimals ?? 0, values: (v.values || []).join('\n') })), formula: question.formula, tolerance: question.tolerance ?? 0, toleranceType: question.toleranceType ?? 'nominal', numericAnswer: question.numericAnswer ?? true };
+      draft = { ...base, vars: question.variables.map((v) => ({ name: v.name, mode: v.mode ?? 'range', min: v.min ?? Math.min(...(v.values || [1])), max: v.max ?? Math.max(...(v.values || [10])), decimals: v.decimals ?? 0, step: v.step ?? '', values: (v.values || []).join('\n') })), formula: question.formula, tolerance: question.tolerance ?? 0, toleranceType: question.toleranceType ?? 'nominal', numericAnswer: question.numericAnswer ?? true };
       break;
     case 'LONG_TEXT':
       requireValue(question.reference == null || typeof question.reference === 'string', 'LONG_TEXT: «reference» ha de ser text.');

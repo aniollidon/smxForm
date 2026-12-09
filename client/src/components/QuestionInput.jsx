@@ -43,7 +43,7 @@ export default function QuestionInput({ q, value, onChange, attemptId, fileName,
     <span className="paste-blocked-message" role="status">Enganxar no està permès en aquesta pregunta.</span>
   );
   const numericWarning = (field) => numericErrors.includes(field) && (
-    <span className="numeric-answer-error" role="alert">Introdueix un nombre vàlid.</span>
+    <span className="numeric-answer-error" role="alert">Introdueix un nombre vàlid. S'espera només un número però has introduït un text.</span>
   );
   switch (q.type) {
     case 'MCQ': {

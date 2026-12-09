@@ -99,6 +99,19 @@ test('imports calculated variables generated from a list', () => {
   assert.equal(parsed.drafts[0].vars[0].values, '1.25\n2\n4.5');
 });
 
+test('portable calculated questions preserve and validate range steps', () => {
+  const question = { type: 'CALCULATED', text: 'Valor {x}', variables: [{ name: 'x', min: 100, max: 500, step: 100, decimals: 0 }], formula: '{x}' };
+  const draft = parsePortableQuestions(question)[0];
+  assert.equal(draft.vars[0].step, 100);
+  const payload = toPayload(draft);
+  const exported = exportQuiz({ title: 'Rangs', questions: [payload] });
+  assert.equal(exported.questions[0].variables[0].step, 100);
+  assert.equal(parsePortableQuiz(exported).drafts[0].vars[0].step, 100);
+  for (const step of [0, -1, '100', null]) {
+    assert.throws(() => parsePortableQuestions({ ...question, variables: [{ ...question.variables[0], step }] }), /CALCULATED/);
+  }
+});
+
 test('round-trips numeric answer validation settings', () => {
   const quiz = {
     title: 'Respostes numèriques',
