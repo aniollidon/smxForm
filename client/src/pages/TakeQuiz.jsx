@@ -277,8 +277,11 @@ export default function TakeQuiz() {
   const [msg, setMsg] = useState('');
   const [saveState, setSaveState] = useState('');
   const [pasteBlocked, setPasteBlocked] = useState(null);
+  const [classroomSync, setClassroomSync] = useState(null);
+  const [syncingClassroom, setSyncingClassroom] = useState(false);
   const timers = useRef({});
   const latest = useRef({});
+  const classroomCallbackHandled = useRef(false);
 
   useEffect(() => {
     if (data?.answers) {
@@ -286,6 +289,30 @@ export default function TakeQuiz() {
       latest.current = {};
     }
   }, [data]);
+
+  const syncClassroom = async () => {
+    setSyncingClassroom(true);
+    try {
+      setClassroomSync(await api(`/api/student/attempts/${id}/classroom-sync`, { method: 'POST' }));
+    } catch (e) {
+      setClassroomSync({ status: 'error', results: [], message: e.message });
+    } finally {
+      setSyncingClassroom(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!data || classroomCallbackHandled.current) return;
+    const url = new URL(window.location.href);
+    const callback = url.searchParams.get('classroom');
+    if (!callback) return;
+    classroomCallbackHandled.current = true;
+    url.searchParams.delete('classroom');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    if (callback === 'connected' && data.classroomSyncAvailable) syncClassroom();
+    else if (callback === 'denied') setClassroomSync({ status: 'needs_auth', results: [], message: 'No s’ha autoritzat Classroom.' });
+    else if (callback === 'error') setClassroomSync({ status: 'error', results: [], message: 'No s’ha pogut autoritzar Classroom. Comprova que utilitzes el mateix compte.' });
+  }, [data, id]);
 
   const save = async (qid) => {
     clearTimeout(timers.current[qid]);
@@ -330,9 +357,14 @@ export default function TakeQuiz() {
     setMsg('');
     try {
       await Promise.all(Object.keys(timers.current).map((qid) => save(qid)));
-      await api(`/api/student/attempts/${id}/submit`, { method: 'POST' });
+      const result = await api(`/api/student/attempts/${id}/submit`, { method: 'POST' });
+      setClassroomSync(result.classroomSync);
       await qc.invalidateQueries();
     } catch (e) {
+      if (e.status === 409) {
+        await qc.invalidateQueries();
+        return;
+      }
       let ids = e.data?.missing || [];
       if (e.data?.invalidNumeric) {
         const invalidFields = Object.fromEntries(e.data.invalidNumeric.map(({ questionId, fields }) => [questionId, fields]));
@@ -356,6 +388,24 @@ export default function TakeQuiz() {
       <div>
         <title>{data.title}</title>
         <Result result={data.result} title={data.title} />
+        {data.classroomSyncAvailable && (
+          <section className="card stack" aria-live="polite">
+            <h2>Entrega a Classroom</h2>
+            <p>L’entrega a palamForm està desada. Comprova també l’estat a Classroom.</p>
+            {syncingClassroom && <p>Sincronitzant amb Classroom…</p>}
+            {!syncingClassroom && classroomSync?.status === 'complete' && <p>Comprovació de Classroom completada.</p>}
+            {!syncingClassroom && classroomSync?.status === 'needs_auth' && <p>Cal autoritzar Classroom per marcar-hi l’entrega.</p>}
+            {!syncingClassroom && classroomSync?.status === 'error' && <p className="error">{classroomSync.message || 'No s’han pogut sincronitzar totes les tasques. Torna-ho a provar.'}</p>}
+            {classroomSync?.results?.map((result, index) => (
+              <p key={index}>{result.course}: {result.status === 'done' ? 'entregada' : result.status === 'returned' ? 'retornada pel professor; no s’ha tornat a entregar' : 'error de sincronització'}</p>
+            ))}
+            <p className="muted">Autoritzar permet gestionar les teves tasques de Classroom. En entregar-les, Google pot transferir al professor la propietat dels fitxers adjunts.</p>
+            <div className="row">
+              <a className="button" href={`/auth/student-classroom?attempt=${encodeURIComponent(id)}`}>Autoritza Classroom</a>
+              <button type="button" onClick={syncClassroom} disabled={syncingClassroom}>Comprova o reintenta</button>
+            </div>
+          </section>
+        )}
         <Link to="/s">Tornar</Link>
       </div>
     );

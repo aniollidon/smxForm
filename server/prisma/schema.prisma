@@ -132,6 +132,7 @@ model Attempt {
   exportedAt  DateTime?
   exportedScore Float?
   gradedVersion Int       @default(0)
+  classroomSyncLinks String? // vincles existents quan s'ha enviat, per no sincronitzar intents antics
   answers     Answer[]
 }
 

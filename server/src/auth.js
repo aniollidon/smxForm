@@ -3,6 +3,7 @@ const passport = require('passport');
 const { Strategy: GoogleStrategy } = require('passport-google-oauth20');
 const prisma = require('./db');
 const classroom = require('./services/classroom');
+const studentClassroom = require('./services/studentClassroom');
 
 const domain = () => (process.env.ALLOWED_DOMAIN || 'inspalamos.cat').toLowerCase();
 
@@ -96,6 +97,7 @@ if (devLogin) {
 }
 
 router.post('/logout', (req, res) => {
+  if (req.user) studentClassroom.forget(req.user.id);
   req.session = null;
   res.json({ ok: true });
 });
@@ -134,6 +136,41 @@ router.get('/classroom/callback', requireTeacher, async (req, res, next) => {
     res.redirect('/t?classroom=ok');
   } catch (e) {
     next(e);
+  }
+});
+
+router.get('/student-classroom', requireAuth, async (req, res, next) => {
+  try {
+    if (!studentClassroom.enabled() || req.user.role !== 'STUDENT' || impersonatorId(req)) {
+      return res.status(403).send('Connexió de Classroom no disponible');
+    }
+    const id = Number(req.query.attempt);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(400).send('Intent invàlid');
+    const attempt = await prisma.attempt.findFirst({ where: { id, userId: req.user.id, status: { not: 'IN_PROGRESS' }, classroomSyncLinks: { not: null } } });
+    if (!attempt) return res.status(404).send('Intent no trobat');
+    const state = studentClassroom.newState();
+    req.session.studentClassroomOAuth = { state, userId: req.user.id, attemptId: id, createdAt: Date.now() };
+    res.redirect(studentClassroom.authUrl(state));
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.get('/student-classroom/callback', requireAuth, async (req, res, next) => {
+  const pending = req.session.studentClassroomOAuth;
+  delete req.session.studentClassroomOAuth;
+  if (!studentClassroom.enabled() || !pending || pending.userId !== req.user.id || impersonatorId(req)
+      || Date.now() - pending.createdAt > 10 * 60 * 1000 || req.query.state !== pending.state) {
+    return res.status(400).send('La sol·licitud de connexió ha caducat o és invàlida');
+  }
+  const destination = `/attempt/${pending.attemptId}`;
+  if (!req.query.code || req.query.error) return res.redirect(`${destination}?classroom=denied`);
+  try {
+    await studentClassroom.authorize(req.user, String(req.query.code));
+    res.redirect(`${destination}?classroom=connected`);
+  } catch (e) {
+    console.error('Error en autoritzar Classroom per a l’alumne:', e.message);
+    res.redirect(`${destination}?classroom=error`);
   }
 });
 

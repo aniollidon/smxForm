@@ -3,6 +3,7 @@ const { z } = require('zod');
 const crypto = require('crypto');
 const prisma = require('../db');
 const classroom = require('../services/classroom');
+const studentClassroom = require('../services/studentClassroom');
 const { scoreQuestion, computeAttemptScore, shuffle, isAnswered, getInvalidNumericFields, initialOrderingAnswer } = require('../grading');
 const { requireAuth, impersonatorId } = require('../auth');
 const { instantiate, personalize } = require('../grading/calculated');
@@ -165,11 +166,55 @@ async function ownAttempt(req) {
   return a;
 }
 
+const syncing = new Map();
+
+async function syncClassroom(a, req) {
+  if (!studentClassroom.enabled() || impersonatorId(req) || req.user.role !== 'STUDENT' || !a.classroomSyncLinks) return null;
+  const savedLinks = JSON.parse(a.classroomSyncLinks);
+  const currentLinks = await prisma.quizClassroom.findMany({ where: { quizId: a.quizId } });
+  const links = currentLinks.filter((link) => savedLinks.some((saved) => saved.courseId === link.courseId && saved.courseWorkId === link.courseWorkId));
+  const removed = savedLinks.filter((saved) => !links.some((link) => saved.courseId === link.courseId && saved.courseWorkId === link.courseWorkId))
+    .map((saved) => ({ course: saved.courseName || saved.courseId, status: 'error' }));
+  if (!links.length) return { status: 'error', results: [], message: 'Les tasques vinculades quan vas enviar l’entrega ja no estan disponibles.' };
+  const student = studentClassroom.classroomFor(req.user.id);
+  if (!student) return { status: 'needs_auth', results: [] };
+  const key = `${a.quizId}:${req.user.id}`;
+  if (syncing.has(key)) return syncing.get(key);
+  const work = (async () => {
+    const teacher = await classroom.classroomFor(a.quiz.teacherId);
+    const extensions = await prisma.quizExtension.findMany({ where: { quizId: a.quizId } });
+    const result = await studentClassroom.turnInEligible({
+      links, teacher, student, email: req.user.email, extensions, submittedAt: a.submittedAt,
+      checkLink: classroom.checkLink, extensionFor: classroom.extensionFor,
+    });
+    if (removed.length) return { ...result, status: 'error', results: [...result.results, ...removed] };
+    return result;
+  })();
+  syncing.set(key, work);
+  try {
+    return await work;
+  } finally {
+    syncing.delete(key);
+  }
+}
+
+async function safeSyncClassroom(a, req) {
+  try {
+    return await syncClassroom(a, req);
+  } catch (error) {
+    console.error('Error en sincronitzar Classroom:', error.message);
+    return { status: 'error', results: [], message: 'No s’ha pogut connectar amb Classroom.' };
+  }
+}
+
 router.get('/attempts/:aid', wrap(async (req, res) => {
   const a = await ownAttempt(req);
   const questions = orderedQuestions(a.quiz, a.quiz.questions, a.seed);
   const result = attemptResult(a, a.quiz, questions, a.answers);
   const out = { id: a.id, status: a.status, title: a.quiz.title, result };
+  if (a.status !== 'IN_PROGRESS' && studentClassroom.enabled() && !impersonatorId(req) && req.user.role === 'STUDENT') {
+    out.classroomSyncAvailable = !!a.classroomSyncLinks;
+  }
   if (a.status === 'IN_PROGRESS') {
     out.questions = questions.map((q) => studentQuestion(q, a.seed));
     out.groups = a.quiz.groups;
@@ -243,16 +288,30 @@ router.post('/attempts/:aid/submit', wrap(async (req, res) => {
     scored.set(q.id, saved);
   }
   const { score, pending } = computeAttemptScore(a.quiz, a.quiz.questions, scored);
-  await prisma.attempt.update({
+  const linksAtSubmission = studentClassroom.enabled() && !impersonatorId(req) && req.user.role === 'STUDENT'
+    ? await prisma.quizClassroom.findMany({ where: { quizId: a.quizId }, select: { courseId: true, courseWorkId: true, courseName: true } })
+    : [];
+  const submitted = await prisma.attempt.update({
     where: { id: a.id },
     data: {
       submittedAt: new Date(),
       score: pending ? null : score,
       status: pending ? 'NEEDS_REVIEW' : 'GRADED',
       gradedVersion: a.quiz.gradingVersion,
+      classroomSyncLinks: linksAtSubmission.length ? JSON.stringify(linksAtSubmission) : null,
     },
   });
-  res.json({ ok: true });
+  const classroomSync = await safeSyncClassroom({ ...a, ...submitted }, req);
+  res.json({ ok: true, classroomSync });
+}));
+
+router.post('/attempts/:aid/classroom-sync', wrap(async (req, res) => {
+  const a = await ownAttempt(req);
+  if (a.status === 'IN_PROGRESS') throw fail(409, 'Primer has d’enviar l’entrega');
+  if (!studentClassroom.enabled() || impersonatorId(req) || req.user.role !== 'STUDENT') throw fail(403, 'Sincronització de Classroom no disponible');
+  const classroomSync = await safeSyncClassroom(a, req);
+  if (!classroomSync) throw fail(409, 'L’entrega no està vinculada a Classroom');
+  res.json(classroomSync);
 }));
 
 module.exports = { router, assertAccess };

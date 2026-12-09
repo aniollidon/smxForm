@@ -103,12 +103,12 @@ async function studentSubmission(c, link, email) {
   }
 }
 
-async function checkLink(c, link, extensionUntil = null) {
-  const cw = (await c.courses.courseWork.get({ courseId: link.courseId, id: link.courseWorkId })).data;
+async function checkLink(c, link, extensionUntil = null, at = new Date()) {
+  const cw = (await c.courses.courseWork.get({ courseId: link.courseId, id: link.courseWorkId }, { timeout: 10000 })).data;
   if (cw.state !== 'PUBLISHED') return { ok: false, reason: 'La tasca encara no està publicada al Classroom' };
   const until = latestDeadline(dueDateOf(cw), extensionUntil);
-  if (until && new Date() > until) return { ok: false, reason: 'S\'ha acabat el termini de la tasca' };
-  if (cw.scheduledTime && new Date(cw.scheduledTime) > new Date()) return { ok: false, reason: 'La tasca encara no està disponible' };
+  if (until && new Date(at) > until) return { ok: false, reason: 'S\'ha acabat el termini de la tasca' };
+  if (cw.scheduledTime && new Date(cw.scheduledTime) > new Date(at)) return { ok: false, reason: 'La tasca encara no està disponible' };
   return { ok: true };
 }
 
@@ -386,4 +386,6 @@ module.exports = {
   exportGrades,
   latestDeadline,
   extensionFor,
+  classroomFor,
+  checkLink,
 };

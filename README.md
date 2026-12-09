@@ -7,6 +7,7 @@ Node 18+, un projecte a Google Cloud amb OAuth 2.0 (tipus Web) i l'API de Classr
 URI de redirecció autoritzades:
 - Desenvolupament: `http://localhost:5173/auth/google/callback` i `http://localhost:5173/auth/classroom/callback`.
 - Producció (un sol port): `https://el-teu-domini/auth/google/callback` i `https://el-teu-domini/auth/classroom/callback`.
+- Per activar l'entrega d'alumnes a Classroom, afegeix també `http://localhost:5173/auth/student-classroom/callback` o `https://el-teu-domini/auth/student-classroom/callback`, segons l'entorn.
 
 ## Posada en marxa (desenvolupament)
 ```
@@ -54,6 +55,17 @@ En actualitzar una instal·lació existent, executa `cd server && npx prisma db 
 
 ## Classroom
 El professor connecta Classroom des de l'editor de l'entrega, tria el curs i es crea una tasca (esborrany) amb el mateix nom i l'enllaç al quiz. Cal publicar-la al Classroom: l'accés a l'enllaç només es permet als alumnes amb la tasca assignada i mentre sigui publicada i dins del termini. «Exporta notes» envia la nota (millor o última) a cada alumne.
+
+### Entrega a Classroom (activació opcional)
+Per defecte està desactivada i no canvia el login ni les connexions existents. **Abans de desplegar aquesta versió**, fes una còpia de seguretat de la base de dades i executa `cd server && npx prisma db push` per afegir un camp opcional als intents; prova la migració primer en una còpia. Per activar la funcionalitat, configura la URI de redirecció indicada més amunt i el permís `https://www.googleapis.com/auth/classroom.coursework.me` a Google Cloud; comprova també les polítiques del centre i, si escau, la verificació OAuth. Prova-ho primer amb comptes i tasques de prova, i després defineix `CLASSROOM_STUDENT_TURN_IN=1` i reinicia el servidor.
+
+L'alumne entrega primer a palamForm: les respostes queden desades encara que Classroom falli o es denegui el permís. A la pantalla de resultat pot autoritzar el seu mateix compte de Google i reintentar la sincronització. El permís permet gestionar les seves tasques de Classroom; Google indica que entregar pot transferir al professor la propietat dels fitxers adjunts de Drive. Es processen les tasques assignades i disponibles als cursos vinculats; una tasca ja entregada no es torna a enviar i una tasca retornada pel professor es deixa intacta. Es mostren errors per curs. Google només permet aquesta operació si la tasca o un complement associat pertany al mateix projecte de Google Cloud; les tasques vinculades manualment poden fallar.
+
+Només són sincronitzables els intents enviats amb la funcionalitat activada i els vincles existents en aquell moment; els intents antics i els cursos vinculats després no es modifiquen. Els vincles desvinculats posteriorment no se sincronitzen. La disponibilitat i les pròrrogues es comproven segons la configuració actual, comparant el termini amb la data d'entrega; si el professor les canvia abans d'un reintent, el resultat pot variar.
+
+L'estat de Classroom es consulta abans d'entregar, però la consulta i l'entrega no són una operació atòmica: un retorn simultani del professor podria produir una discrepància. L'alumne ha de revisar els errors i, si cal, l'estat a Classroom.
+
+L'autorització d'alumne utilitza només un token d'accés temporal en memòria, sense refresh token ni tokens d'alumne a la base de dades. Cal tornar a autoritzar quan caduqui, es tanqui la sessió o es reiniciï el servidor. No hi ha reintents automàtics en segon pla; l'alumne els pot iniciar des del resultat. Amb diverses instàncies cal una gestió compartida dels tokens o bé mantenir la sessió a la mateixa instància.
 
 L'exportació es fa en un procés en segon pla que el navegador consulta cada 500 ms: es veu l'alumne actual, la barra de progrés, el temps i l'estimació restant, els comptadors d'actualitzats/errors i el detall de cada alumne, i es pot cancel·lar. En tornar-ho a provar se salten els alumnes que ja tenen la nota exportada igual (llevat que s'enviïn les tasques als alumnes). Els processos viuen en memòria: amb diverses instàncies de PM2 caldria un emmagatzematge compartit.
 
