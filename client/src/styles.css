@@ -644,7 +644,7 @@ tr:last-child td { border-bottom: 0; }
 .section-heading { margin: 28px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 20px; }
 .section-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; }
 .group-card { display: grid; gap: 16px; }
-.group-text { margin: 0; font-weight: 600; white-space: pre-wrap; }
+.group-text { margin: 0; white-space: pre-wrap; }
 .group-children { display: grid; gap: 14px; }
 .group-question { padding: 16px 0 0 16px; border-left: 2px solid var(--gray); }
 .group-editor { border-left: 3px solid var(--gray); }
