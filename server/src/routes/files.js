@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const prisma = require('../db');
 const { requireAuth, requireTeacher } = require('../auth');
+const { canAccessQuiz } = require('../quizAccess');
 
 const UPLOAD_DIR = path.resolve(__dirname, '../../../uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -63,7 +64,7 @@ router.get('/:name', requireAuth, wrap(async (req, res) => {
       where: { fileUrl: name },
       include: { attempt: true, question: { include: { quiz: true } } },
     });
-    const allowed = ans && (ans.attempt.userId === req.user.id || ans.question.quiz.teacherId === req.user.id);
+    const allowed = ans && (ans.attempt.userId === req.user.id || await canAccessQuiz(req.user, ans.question.quiz));
     if (!allowed) throw fail(404, 'No trobat');
   }
   res.set('X-Content-Type-Options', 'nosniff');

@@ -381,30 +381,35 @@ function ClassroomPanel({ quiz, onSaved }) {
     try { await fn(); } catch (e) { setMsg(e.message); }
   };
   if (!me) return null;
-  const linked = new Set((quiz.classrooms || []).map((l) => l.courseId));
+  const links = quiz.classrooms || [];
+  const linked = new Set(links.map((l) => l.courseId));
+  const myLinks = links.filter((link) => link.linkedByTeacherId === me.id);
   return (
     <div className="card stack">
       <h3>Google Classroom</h3>
+      {links.length > 0 && (
+        <>
+          <ul>
+            {links.map((link) => {
+              const canDisconnect = link.linkedByTeacherId === me.id || quiz.isOwner || me.role === 'TEACHER_ADMIN';
+              return (
+                <li key={link.courseId}>
+                  {link.courseName || `Curs ${link.courseId}`} (tasca {link.courseWorkId}) · Vinculat per {link.linkedByTeacher?.name || link.linkedByTeacher?.email || quiz.teacher?.email || 'propietari de la pràctica'}{' '}
+                  {canDisconnect && <button className="secondary" onClick={() => run(async () => {
+                    await api(`/api/teacher/quizzes/${quiz.id}/classroom/${encodeURIComponent(link.courseId)}`, { method: 'DELETE' });
+                    onSaved();
+                  })}>Desvincula</button>}
+                </li>
+              );
+            })}
+          </ul>
+          <p className="muted">Publica les tasques al Classroom perquè els alumnes hi accedeixin. Cada alumne només rep la nota al curs on és.</p>
+        </>
+      )}
       {!me.classroomConnected ? (
         <a href="/auth/classroom"><button>Connecta amb Classroom</button></a>
       ) : (
         <>
-          {quiz.classrooms?.length > 0 && (
-            <>
-              <ul>
-                {quiz.classrooms.map((l) => (
-                  <li key={l.courseId}>
-                    {l.courseName || `Curs ${l.courseId}`} (tasca {l.courseWorkId}){' '}
-                    <button className="secondary" onClick={() => run(async () => {
-                      await api(`/api/teacher/quizzes/${quiz.id}/classroom/${encodeURIComponent(l.courseId)}`, { method: 'DELETE' });
-                      onSaved();
-                    })}>Desvincula</button>
-                  </li>
-                ))}
-              </ul>
-              <p className="muted">Publica les tasques al Classroom perquè els alumnes hi accedeixin. Cada alumne només rep la nota al curs on és.</p>
-            </>
-          )}
           <div className="row">
             <button className="secondary" onClick={() => run(async () => { const c = await api('/api/teacher/classroom/courses'); setCourses(c); setCourse(c.find((x) => !linked.has(x.id))?.id || ''); })}>Carrega cursos</button>
             {courses && (
@@ -421,7 +426,7 @@ function ClassroomPanel({ quiz, onSaved }) {
               </>
             )}
           </div>
-          {quiz.classrooms?.length > 0 && (
+          {myLinks.length > 0 && (
             <div className="row">
               <label><input type="checkbox" checked={ret} onChange={(e) => setRet(e.target.checked)} /> Retorna les tasques als alumnes</label>
               <button disabled={quiz.gradingStatus?.needsRegrade > 0 || quiz.gradingStatus?.pendingReview > 0 || exportJob.running} onClick={() => exportJob.start(quiz.id, { returnToStudents: ret })}>

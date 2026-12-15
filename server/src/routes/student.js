@@ -181,14 +181,32 @@ async function syncClassroom(a, req) {
   const key = `${a.quizId}:${req.user.id}`;
   if (syncing.has(key)) return syncing.get(key);
   const work = (async () => {
-    const teacher = await classroom.classroomFor(a.quiz.teacherId);
     const extensions = await prisma.quizExtension.findMany({ where: { quizId: a.quizId } });
-    const result = await studentClassroom.turnInEligible({
-      links, teacher, student, email: req.user.email, extensions, submittedAt: a.submittedAt,
-      checkLink: classroom.checkLink, extensionFor: classroom.extensionFor,
-    });
-    if (removed.length) return { ...result, status: 'error', results: [...result.results, ...removed] };
-    return result;
+    const linksByTeacher = new Map();
+    for (const link of links) {
+      const teacherId = link.linkedByTeacherId ?? a.quiz.teacherId;
+      if (!linksByTeacher.has(teacherId)) linksByTeacher.set(teacherId, []);
+      linksByTeacher.get(teacherId).push(link);
+    }
+    const results = [];
+    for (const [teacherId, teacherLinks] of linksByTeacher) {
+      try {
+        const teacher = await classroom.classroomFor(teacherId);
+        const result = await studentClassroom.turnInEligible({
+          links: teacherLinks, teacher, student, email: req.user.email, extensions, submittedAt: a.submittedAt,
+          checkLink: classroom.checkLink, extensionFor: classroom.extensionFor,
+        });
+        results.push(...result.results);
+      } catch (error) {
+        results.push(...teacherLinks.map((link) => ({ course: link.courseName || link.courseId, status: 'error' })));
+      }
+    }
+    if (removed.length) results.push(...removed);
+    return {
+      status: results.length && results.every((result) => result.status !== 'error') ? 'complete' : 'error',
+      results,
+      ...(!results.length ? { message: 'No s’ha trobat cap tasca assignada i disponible a Classroom.' } : {}),
+    };
   })();
   syncing.set(key, work);
   try {

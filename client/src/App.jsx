@@ -18,6 +18,8 @@ import AccessibilityControls from './components/AccessibilityControls.jsx';
 import ImpersonationMenu from './components/ImpersonationMenu.jsx';
 import { AccessibilityProvider, useAccessibility } from './components/AccessibilityProvider.jsx';
 
+const isTeacherRole = (role) => ['TEACHER', 'TEACHER_ADMIN'].includes(role);
+
 function Login() {
   const next = new URLSearchParams(useLocation().search).get('next') || '/';
   const error = new URLSearchParams(useLocation().search).get('error');
@@ -57,7 +59,7 @@ function Layout({ user, children }) {
   const location = useLocation();
   const a11y = useAccessibility();
   const studentArea = location.pathname === '/s' || location.pathname.startsWith('/q/') || location.pathname.startsWith('/attempt/');
-  const a11yAvailable = user.role !== 'TEACHER' && studentArea;
+  const a11yAvailable = !isTeacherRole(user.role) && studentArea;
   const a11yActive = a11yAvailable && a11y.enabled;
 
   useLayoutEffect(() => {
@@ -110,16 +112,16 @@ function Layout({ user, children }) {
         <span className="announcement-status"><i /> OPERATIU</span>
       </div>
       <header className="top app-header">
-        <Link className="brand-lockup" to={user.role === 'TEACHER' ? '/t' : '/s'} aria-label="palamForm, inici">
+        <Link className="brand-lockup" to={isTeacherRole(user.role) ? '/t' : '/s'} aria-label="palamForm, inici">
           <span className="brand-mark"><i /><i /><i /><i /></span><span>palam<span>Form</span></span>
         </Link>
         <nav className="app-nav" aria-label="Navegació principal">
           <Link to="/s" className={location.pathname.startsWith('/s') || location.pathname.startsWith('/q') || location.pathname.startsWith('/attempt') ? 'active' : ''}>Alumne</Link>
-          {user.role === 'TEACHER' && <Link to="/t" className={location.pathname.startsWith('/t') ? 'active' : ''}>Professorat</Link>}
+          {isTeacherRole(user.role) && <Link to="/t" className={location.pathname.startsWith('/t') ? 'active' : ''}>Professorat</Link>}
         </nav>
         <div className={`account-nav${a11yAvailable ? ' has-a11y' : ''}`}>
           {a11yAvailable && <AccessibilityControls />}
-          {user.role === 'TEACHER' && <ImpersonationMenu />}
+          {isTeacherRole(user.role) && <ImpersonationMenu />}
           <span className="account-email">{user.email}</span>
           <button className="logout-button" onClick={logout}>Surt <span aria-hidden="true">↗</span></button>
         </div>
@@ -135,7 +137,7 @@ function Protected({ children, teacher }) {
   const { data: user, isLoading, error } = useQuery({ queryKey: ['me'], queryFn: () => api('/api/me') });
   if (isLoading) return <main>Carregant…</main>;
   if (error || !user) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
-  if (teacher && user.role !== 'TEACHER') return <Layout user={user}><p className="error">Accés només per a professors.</p></Layout>;
+  if (teacher && !isTeacherRole(user.role)) return <Layout user={user}><p className="error">Accés només per a professors.</p></Layout>;
   return <Layout user={user}>{children}</Layout>;
 }
 
@@ -143,7 +145,7 @@ function Home() {
   const { data: user, isLoading } = useQuery({ queryKey: ['me'], queryFn: () => api('/api/me'), retry: false });
   if (isLoading) return null;
   if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={user.role === 'TEACHER' ? '/t' : '/s'} replace />;
+  return <Navigate to={isTeacherRole(user.role) ? '/t' : '/s'} replace />;
 }
 
 export default function App() {

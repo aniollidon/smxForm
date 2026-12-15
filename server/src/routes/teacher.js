@@ -12,6 +12,7 @@ const aiGradingJobs = require('../services/aiGradingJobs');
 const { validateDefinition, personalize, parseAnswer } = require('../grading/calculated');
 const { requireTeacher } = require('../auth');
 const { describeAnswer } = require('../services/linkedAnswer');
+const { canAccessQuiz, classroomLinkerId, isTeacherAdmin } = require('../quizAccess');
 
 const router = express.Router();
 router.use(requireTeacher);
@@ -149,10 +150,14 @@ const presentPreview = (q, req) => {
   return Number.isInteger(seed) ? personalize(p, seed) : p;
 };
 
-async function ownQuiz(req, include) {
+async function accessibleQuiz(req, include) {
   const quiz = await prisma.quiz.findUnique({ where: { id: Number(req.params.id) }, include });
-  if (!quiz || quiz.teacherId !== req.user.id) throw fail(404, 'Quiz no trobat');
+  if (!quiz || !(await canAccessQuiz(req.user, quiz))) throw fail(404, 'Quiz no trobat');
   return quiz;
+}
+
+function requireOwnerOrAdmin(req, quiz) {
+  if (quiz.teacherId !== req.user.id && !isTeacherAdmin(req.user)) throw fail(404, 'Quiz no trobat');
 }
 
 // La pregunta enllaçada ha de ser d'aquest quiz, diferent de la pròpia i anterior en l'ordre.
@@ -194,7 +199,7 @@ async function assertExportable(quiz) {
 }
 
 router.get('/me', (req, res) => {
-  res.json({ classroomConnected: !!req.user.googleTokens });
+  res.json({ id: req.user.id, role: req.user.role, classroomConnected: !!req.user.googleTokens });
 });
 
 // Alumnes que el professorat pot veure "com si fos ells"
@@ -234,9 +239,19 @@ router.get('/llm-models', (req, res) => {
 
 router.get('/quizzes', wrap(async (req, res) => {
   const quizzes = await prisma.quiz.findMany({
-    where: { teacherId: req.user.id },
+    where: isTeacherAdmin(req.user) ? {} : {
+      OR: [
+        { teacherId: req.user.id },
+        { shares: { some: { teacherId: req.user.id } } },
+      ],
+    },
     orderBy: { createdAt: 'desc' },
-    include: { classrooms: true, _count: { select: { questions: true, attempts: true } } },
+    include: {
+      teacher: { select: { id: true, email: true, name: true } },
+      classrooms: { include: { linkedByTeacher: { select: { id: true, email: true, name: true } } } },
+      shares: { where: { teacherId: req.user.id }, select: { id: true } },
+      _count: { select: { questions: true, attempts: true } },
+    },
   });
   const attempts = quizzes.length ? await prisma.attempt.findMany({
     where: { quizId: { in: quizzes.map((quiz) => quiz.id) }, status: { not: 'IN_PROGRESS' } },
@@ -244,13 +259,67 @@ router.get('/quizzes', wrap(async (req, res) => {
   }) : [];
   const attemptsByQuiz = new Map(quizzes.map((quiz) => [quiz.id, []]));
   for (const attempt of attempts) attemptsByQuiz.get(attempt.quizId).push(attempt);
-  const enriched = quizzes.map((quiz) => ({ ...quiz, gradingStatus: getGradingStatus(quiz, attemptsByQuiz.get(quiz.id)) }));
+  const enriched = quizzes.map((quiz) => ({
+    ...quiz,
+    isOwner: quiz.teacherId === req.user.id,
+    isTeacherAdmin: isTeacherAdmin(req.user),
+    isSharedWithMe: quiz.shares.length > 0,
+    classrooms: quiz.classrooms.map((link) => ({
+      ...link,
+      linkedByTeacher: link.linkedByTeacher || quiz.teacher,
+      linkedByTeacherId: classroomLinkerId(link, quiz),
+    })),
+    gradingStatus: getGradingStatus(quiz, attemptsByQuiz.get(quiz.id)),
+  }));
   res.json(enriched);
+}));
+
+router.get('/quizzes/:id/shares', wrap(async (req, res) => {
+  const quiz = await accessibleQuiz(req);
+  requireOwnerOrAdmin(req, quiz);
+  const shares = await prisma.quizShare.findMany({
+    where: { quizId: quiz.id },
+    include: { teacher: { select: { id: true, email: true, name: true } } },
+    orderBy: { createdAt: 'asc' },
+  });
+  res.json(shares);
+}));
+
+router.post('/quizzes/:id/shares', wrap(async (req, res) => {
+  const quiz = await accessibleQuiz(req);
+  requireOwnerOrAdmin(req, quiz);
+  const { email } = z.object({ email: z.string().trim().email().max(254) }).parse(req.body);
+  const teacher = await prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+  if (!teacher || !['TEACHER', 'TEACHER_ADMIN'].includes(teacher.role)) throw fail(404, 'No s’ha trobat cap professor amb aquest correu');
+  if (teacher.id === quiz.teacherId) throw fail(400, 'El propietari ja té accés a aquesta pràctica');
+  if (teacher.id === req.user.id) throw fail(400, 'Ja tens accés a aquesta pràctica');
+  const share = await prisma.quizShare.upsert({
+    where: { quizId_teacherId: { quizId: quiz.id, teacherId: teacher.id } },
+    update: {},
+    create: { quizId: quiz.id, teacherId: teacher.id },
+    include: { teacher: { select: { id: true, email: true, name: true } } },
+  });
+  res.status(201).json(share);
+}));
+
+router.delete('/quizzes/:id/shares/:teacherId', wrap(async (req, res) => {
+  const quiz = await accessibleQuiz(req);
+  requireOwnerOrAdmin(req, quiz);
+  const teacherId = Number(req.params.teacherId);
+  if (!Number.isSafeInteger(teacherId) || teacherId < 1) throw fail(400, 'Professor invàlid');
+  const { count } = await prisma.quizShare.deleteMany({ where: { quizId: quiz.id, teacherId } });
+  if (!count) throw fail(404, 'Accés compartit no trobat');
+  res.json({ ok: true });
 }));
 
 router.get('/subjects', wrap(async (req, res) => {
   const quizzes = await prisma.quiz.findMany({
-    where: { teacherId: req.user.id },
+    where: isTeacherAdmin(req.user) ? {} : {
+      OR: [
+        { teacherId: req.user.id },
+        { shares: { some: { teacherId: req.user.id } } },
+      ],
+    },
     select: { subject: true },
     distinct: ['subject'],
   });
@@ -272,16 +341,17 @@ router.post('/quizzes', wrap(async (req, res) => {
 
 router.get('/quizzes/by-slug/:slug', wrap(async (req, res) => {
   const quiz = await prisma.quiz.findFirst({
-    where: { publicSlug: req.params.slug, teacherId: req.user.id },
+    where: { publicSlug: req.params.slug },
     include: { questions: { orderBy: { order: 'asc' } }, groups: true },
   });
-  if (!quiz) throw fail(404, 'Quiz no trobat');
+  if (!quiz || !(await canAccessQuiz(req.user, quiz))) throw fail(404, 'Quiz no trobat');
   res.json({ ...quiz, questions: quiz.questions.map((q) => presentPreview(q, req)) });
 }));
 
 router.get('/quizzes/:id', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req, {
-    classrooms: true,
+  const quiz = await accessibleQuiz(req, {
+    teacher: { select: { id: true, email: true, name: true } },
+    classrooms: { include: { linkedByTeacher: { select: { id: true, email: true, name: true } } } },
     extensions: { orderBy: { expiresAt: 'asc' } },
     groups: true,
     questions: { orderBy: { order: 'asc' } },
@@ -291,11 +361,22 @@ router.get('/quizzes/:id', wrap(async (req, res) => {
     },
   });
   const { attempts, ...data } = quiz;
-  res.json({ ...data, questions: quiz.questions.map((q) => presentPreview(q, req)), gradingStatus: getGradingStatus(quiz, attempts) });
+  res.json({
+    ...data,
+    isOwner: quiz.teacherId === req.user.id,
+    isTeacherAdmin: isTeacherAdmin(req.user),
+    classrooms: quiz.classrooms.map((link) => ({
+      ...link,
+      linkedByTeacher: link.linkedByTeacher || quiz.teacher,
+      linkedByTeacherId: classroomLinkerId(link, quiz),
+    })),
+    questions: quiz.questions.map((q) => presentPreview(q, req)),
+    gradingStatus: getGradingStatus(quiz, attempts),
+  });
 }));
 
 router.put('/quizzes/:id', wrap(async (req, res) => {
-  const current = await ownQuiz(req);
+  const current = await accessibleQuiz(req);
   const data = quizSchema.parse(req.body);
   const scoringChanged = current.maxScore !== data.maxScore || current.negativePenalty !== data.negativePenalty;
   const quiz = await prisma.quiz.update({
@@ -310,18 +391,20 @@ router.put('/quizzes/:id', wrap(async (req, res) => {
 }));
 
 router.delete('/quizzes/:id', wrap(async (req, res) => {
-  await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
+  requireOwnerOrAdmin(req, quiz);
   await prisma.quiz.delete({ where: { id: Number(req.params.id) } });
   res.json({ ok: true });
 }));
 
 router.post('/quizzes/:id/duplicate', wrap(async (req, res) => {
-  const src = await ownQuiz(req, { questions: true, groups: true });
+  const src = await accessibleQuiz(req, { questions: true, groups: true });
   const { id: _i, createdAt, questions, groups, publicSlug, ...rest } = src;
   const copy = await prisma.$transaction(async (tx) => {
     const created = await tx.quiz.create({
       data: {
         ...rest,
+        teacherId: req.user.id,
         title: `${src.title} (còpia)`,
         published: false,
         publicSlug: crypto.randomBytes(8).toString('hex'),
@@ -347,7 +430,7 @@ router.post('/quizzes/:id/duplicate', wrap(async (req, res) => {
 }));
 
 router.post('/quizzes/:id/questions', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   const data = parseQuestion(req.body);
   const groupId = z.object({ groupId: z.number().int().nullable().optional() }).parse(req.body).groupId ?? null;
   const existing = await prisma.question.findMany({ where: { quizId: quiz.id }, orderBy: { order: 'asc' }, select: { id: true, groupId: true } });
@@ -373,21 +456,21 @@ async function dropEmptyGroups(quizId) {
 }
 
 router.post('/quizzes/:id/groups', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   const { text } = z.object({ text: z.string().max(5000).default('') }).parse(req.body);
   res.status(201).json(await prisma.questionGroup.create({ data: { quizId: quiz.id, text } }));
 }));
 
 router.put('/groups/:gid', wrap(async (req, res) => {
   const group = await prisma.questionGroup.findUnique({ where: { id: Number(req.params.gid) }, include: { quiz: true } });
-  if (!group || group.quiz.teacherId !== req.user.id) throw fail(404, 'Grup no trobat');
+  if (!group || !(await canAccessQuiz(req.user, group.quiz))) throw fail(404, 'Grup no trobat');
   const { text } = z.object({ text: z.string().max(5000) }).parse(req.body);
   res.json(await prisma.questionGroup.update({ where: { id: group.id }, data: { text } }));
 }));
 
 // Defineix d'una vegada l'ordre, les seccions i els grups de totes les preguntes.
 router.put('/quizzes/:id/layout', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req, { questions: true, groups: true });
+  const quiz = await accessibleQuiz(req, { questions: true, groups: true });
   const { items } = z.object({
     items: z.array(z.object({
       id: z.number().int(),
@@ -419,14 +502,14 @@ router.put('/quizzes/:id/layout', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-async function ownQuestion(req) {
+async function accessibleQuestion(req) {
   const q = await prisma.question.findUnique({ where: { id: Number(req.params.qid) }, include: { quiz: true } });
-  if (!q || q.quiz.teacherId !== req.user.id) throw fail(404, 'Pregunta no trobada');
+  if (!q || !(await canAccessQuiz(req.user, q.quiz))) throw fail(404, 'Pregunta no trobada');
   return q;
 }
 
 router.put('/questions/:qid', wrap(async (req, res) => {
-  const current = await ownQuestion(req);
+  const current = await accessibleQuestion(req);
   const data = parseQuestion(req.body);
   await checkLink(current.quizId, data.linkedQuestionId, current);
   const [q] = await prisma.$transaction([
@@ -437,7 +520,7 @@ router.put('/questions/:qid', wrap(async (req, res) => {
 }));
 
 router.delete('/questions/:qid', wrap(async (req, res) => {
-  const question = await ownQuestion(req);
+  const question = await accessibleQuestion(req);
   await prisma.$transaction([
     prisma.question.delete({ where: { id: Number(req.params.qid) } }),
     prisma.quiz.update({ where: { id: question.quizId }, data: { gradingVersion: { increment: 1 } } }),
@@ -447,7 +530,7 @@ router.delete('/questions/:qid', wrap(async (req, res) => {
 }));
 
 router.put('/quizzes/:id/reorder', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req, { questions: true });
+  const quiz = await accessibleQuiz(req, { questions: true });
   const ids = z.array(z.number().int()).parse(req.body.ids);
   const valid = new Set(quiz.questions.map((q) => q.id));
   if (ids.length !== valid.size || !ids.every((i) => valid.has(i))) throw fail(400, 'Llista invàlida');
@@ -458,7 +541,7 @@ router.put('/quizzes/:id/reorder', wrap(async (req, res) => {
 
 // Intents i correcció manual
 router.get('/quizzes/:id/attempts', wrap(async (req, res) => {
-  await ownQuiz(req);
+  await accessibleQuiz(req);
   const attempts = await prisma.attempt.findMany({
     where: { quizId: Number(req.params.id), status: { not: 'IN_PROGRESS' } },
     include: { user: { select: { email: true, name: true } } },
@@ -468,7 +551,7 @@ router.get('/quizzes/:id/attempts', wrap(async (req, res) => {
 }));
 
 router.post('/quizzes/:id/regrade', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req, { questions: true });
+  const quiz = await accessibleQuiz(req, { questions: true });
   const attempts = await prisma.attempt.findMany({
     where: { quizId: quiz.id, status: { not: 'IN_PROGRESS' }, gradedVersion: { lt: quiz.gradingVersion } },
     include: { answers: true },
@@ -495,7 +578,7 @@ router.get('/attempts/:aid', wrap(async (req, res) => {
     where: { id: Number(req.params.aid) },
     include: { quiz: { include: { groups: true, questions: true } }, user: { select: { email: true, name: true } }, answers: { include: { question: true } } },
   });
-  if (!a || a.quiz.teacherId !== req.user.id) throw fail(404, 'Intent no trobat');
+  if (!a || !(await canAccessQuiz(req.user, a.quiz))) throw fail(404, 'Intent no trobat');
   const questionsById = new Map(a.quiz.questions.map((q) => [q.id, q]));
   const answersByQuestion = new Map(a.answers.map((x) => [x.questionId, x]));
   const { questions: _questions, ...quiz } = a.quiz;
@@ -513,13 +596,13 @@ router.get('/attempts/:aid', wrap(async (req, res) => {
 
 router.delete('/attempts/:aid', wrap(async (req, res) => {
   const a = await prisma.attempt.findUnique({ where: { id: Number(req.params.aid) }, include: { quiz: true } });
-  if (!a || a.quiz.teacherId !== req.user.id) throw fail(404, 'Intent no trobat');
+  if (!a || !(await canAccessQuiz(req.user, a.quiz))) throw fail(404, 'Intent no trobat');
   await prisma.attempt.delete({ where: { id: a.id } });
   res.json({ ok: true });
 }));
 
 router.get('/questions/:qid/answers', wrap(async (req, res) => {
-  const question = await ownQuestion(req);
+  const question = await accessibleQuestion(req);
   const answers = await prisma.answer.findMany({
     where: { questionId: question.id, attempt: { status: { not: 'IN_PROGRESS' } } },
     include: { attempt: { include: { user: { select: { name: true, email: true } } } }, llmRun: { select: { provider: true, model: true, webSearch: true, prompt: true, response: true, createdAt: true } } },
@@ -540,7 +623,7 @@ router.get('/questions/:qid/answers', wrap(async (req, res) => {
 }));
 
 router.put('/questions/:qid/grading-criteria', wrap(async (req, res) => {
-  const question = await ownQuestion(req);
+  const question = await accessibleQuestion(req);
   if (!['SHORT_TEXT', 'LONG_TEXT', 'TABLE'].includes(question.type)) throw fail(400, 'L’avaluació assistida només està disponible per a respostes de text i taules');
   const body = z.object({ criteria: z.string().max(5000), webSearch: z.boolean().optional() }).parse(req.body);
   const updated = await prisma.question.update({
@@ -672,7 +755,7 @@ async function gradeAnswers(question, body, { pendingOnly = false } = {}) {
 }
 
 router.post('/questions/:qid/ai-grade', wrap(async (req, res) => {
-  const question = await ownQuestion(req);
+  const question = await accessibleQuestion(req);
   const body = z.object({ answerIds: z.array(z.number().int().positive()).min(1).max(100), model: z.string().max(100).optional(), webSearch: z.boolean().optional().default(false) }).parse(req.body);
   res.json(await gradeAnswers(question, body));
 }));
@@ -747,18 +830,18 @@ async function gradePendingQuiz(job) {
 }
 
 router.post('/quizzes/:id/ai-grade/job', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   const job = aiGradingJobs.start(quiz.id, req.user.id, gradePendingQuiz);
   res.status(202).json(aiGradingJobs.snapshot(job));
 }));
 
 router.get('/quizzes/:id/ai-grade/job', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
-  res.json(aiGradingJobs.snapshot(aiGradingJobs.get(quiz.id, req.user.id)));
+  const quiz = await accessibleQuiz(req);
+  res.json(aiGradingJobs.snapshot(aiGradingJobs.get(quiz.id)));
 }));
 
 router.post('/questions/:qid/manual-grade', wrap(async (req, res) => {
-  const question = await ownQuestion(req);
+  const question = await accessibleQuestion(req);
   const body = z.object({
     answerIds: z.array(z.number().int().positive()).min(1).max(100),
     score: z.number().min(0).max(question.points),
@@ -797,7 +880,7 @@ router.put('/answers/:id/review', wrap(async (req, res) => {
     where: { id: Number(req.params.id) },
     include: { question: { include: { quiz: true } }, attempt: true },
   });
-  if (!ans || ans.question.quiz.teacherId !== req.user.id) throw fail(404, 'Resposta no trobada');
+  if (!ans || !(await canAccessQuiz(req.user, ans.question.quiz))) throw fail(404, 'Resposta no trobada');
   if (body.score < 0 || body.score > ans.question.points) throw fail(400, 'Puntuació fora de rang');
   await prisma.answer.update({
     where: { id: ans.id },
@@ -837,51 +920,67 @@ router.get('/classroom/courses', wrap(async (req, res) => {
 }));
 
 router.post('/quizzes/:id/classroom', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   const body = z.object({ courseId: z.string().min(1), courseName: z.string().max(200).optional(), courseWorkId: z.string().optional() }).parse(req.body);
   const existing = await prisma.quizClassroom.findUnique({ where: { quizId_courseId: { quizId: quiz.id, courseId: body.courseId } } });
   if (existing) throw fail(409, 'Aquest curs ja està vinculat');
   let courseWorkId = body.courseWorkId;
   if (!courseWorkId) {
     const link = `${process.env.BASE_URL}/q/${quiz.publicSlug}`;
-    courseWorkId = await classroom.createCourseWork(quiz, body.courseId, link);
+    courseWorkId = await classroom.createCourseWork(quiz, body.courseId, link, req.user.id);
+  } else {
+    await classroom.verifyCourseWork(req.user.id, body.courseId, courseWorkId);
   }
   const created = await prisma.quizClassroom.create({
-    data: { quizId: quiz.id, courseId: body.courseId, courseWorkId, courseName: body.courseName || '' },
+    data: {
+      quizId: quiz.id,
+      courseId: body.courseId,
+      courseWorkId,
+      courseName: body.courseName || '',
+      linkedByTeacherId: req.user.id,
+    },
   });
   res.json(created);
 }));
 
 router.delete('/quizzes/:id/classroom/:courseId', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
-  await prisma.quizClassroom.deleteMany({ where: { quizId: quiz.id, courseId: req.params.courseId } });
+  const quiz = await accessibleQuiz(req);
+  const link = await prisma.quizClassroom.findUnique({
+    where: { quizId_courseId: { quizId: quiz.id, courseId: req.params.courseId } },
+  });
+  if (!link) throw fail(404, 'Vinculació no trobada');
+  if (classroomLinkerId(link, quiz) !== req.user.id && quiz.teacherId !== req.user.id && !isTeacherAdmin(req.user)) {
+    throw fail(403, 'Només qui ha creat la vinculació o el propietari pot eliminar-la');
+  }
+  await prisma.quizClassroom.delete({ where: { id: link.id } });
   res.json({ ok: true });
 }));
 
 // Alumnes matriculats als cursos vinculats: són els únics que poden tenir la tasca assignada.
 router.get('/quizzes/:id/classroom/students', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req, { classrooms: true });
-  if (!quiz.classrooms.length) return res.json({ students: [], courses: [], needsReconnect: false });
+  const quiz = await accessibleQuiz(req, { classrooms: true });
+  const classrooms = quiz.classrooms.filter((link) => classroomLinkerId(link, quiz) === req.user.id);
+  if (!classrooms.length) return res.json({ students: [], courses: [], needsReconnect: false });
   let data;
   try {
-    data = await classroom.listStudents(quiz.teacherId, quiz.classrooms);
+    data = await classroom.listStudents(req.user.id, classrooms);
   } catch (e) {
     if (e?.code === 403 || e?.response?.status === 403) throw fail(409, 'Cal tornar a connectar Google Classroom per poder llegir la llista d’alumnes');
     throw e;
   }
   const q = fold(String(req.query.q || '').slice(0, 60));
   const students = q ? data.students.filter((student) => fold(`${student.name} ${student.email}`).includes(q)) : data.students;
-  const needsReconnect = data.needsReconnect || (await classroom.missingRosterScope(quiz.teacherId));
+  const needsReconnect = data.needsReconnect || (await classroom.missingRosterScope(req.user.id));
   res.json({ students, courses: data.courses, needsReconnect });
 }));
 
 router.get('/quizzes/:id/extensions', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   res.json(await prisma.quizExtension.findMany({ where: { quizId: quiz.id }, orderBy: { expiresAt: 'asc' } }));
 }));
 
 router.post('/quizzes/:id/extensions', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   // `identifier` és el correu si el coneixem i, si no, el userId de Classroom (`externalId`).
   const body = z.object({
     identifier: z.string().trim().min(1).max(200),
@@ -901,28 +1000,29 @@ router.post('/quizzes/:id/extensions', wrap(async (req, res) => {
 }));
 
 router.delete('/quizzes/:id/extensions/:eid', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   const { count } = await prisma.quizExtension.deleteMany({ where: { id: Number(req.params.eid), quizId: quiz.id } });
   if (!count) throw fail(404, 'Pròrroga no trobada');
   res.json({ ok: true });
 }));
 
 router.post('/quizzes/:id/export', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   await assertExportable(quiz);
   const { returnToStudents } = z.object({ returnToStudents: z.boolean().optional() }).parse(req.body || {});
-  res.json(await classroom.exportGrades(quiz.id, { returnToStudents }));
+  res.json(await classroom.exportGrades(quiz.id, { teacherId: req.user.id, returnToStudents }));
 }));
 
 // Exportació amb progrés: respon de seguida amb un jobId i el client en consulta l'estat.
 router.post('/quizzes/:id/export/jobs', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   await assertExportable(quiz);
   const { returnToStudents } = z.object({ returnToStudents: z.boolean().optional() }).parse(req.body || {});
   const job = exportJobs.create({ quizId: quiz.id, teacherId: req.user.id, returnToStudents: !!returnToStudents });
   if (exportJobs.claim(job)) {
     classroom
       .exportGrades(quiz.id, {
+        teacherId: req.user.id,
         returnToStudents: job.returnToStudents,
         skipUnchanged: true,
         shouldStop: () => job.cancelled,
@@ -935,14 +1035,14 @@ router.post('/quizzes/:id/export/jobs', wrap(async (req, res) => {
 }));
 
 router.get('/quizzes/:id/export/jobs/:jobId', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   const job = exportJobs.get(req.params.jobId);
   if (!job || job.quizId !== quiz.id || job.teacherId !== req.user.id) throw fail(404, 'Exportació no trobada');
   res.json(exportJobs.snapshot(job));
 }));
 
 router.delete('/quizzes/:id/export/jobs/:jobId', wrap(async (req, res) => {
-  const quiz = await ownQuiz(req);
+  const quiz = await accessibleQuiz(req);
   const job = exportJobs.get(req.params.jobId);
   if (!job || job.quizId !== quiz.id || job.teacherId !== req.user.id) throw fail(404, 'Exportació no trobada');
   res.json(exportJobs.snapshot(exportJobs.cancel(job)));

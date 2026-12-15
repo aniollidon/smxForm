@@ -38,8 +38,15 @@ pm2 save
 Executa també la comanda `sudo` que imprimeix `pm2 startup` per habilitar l'inici automàtic després d'un reinici. L'app queda disponible a `http://localhost:3001` (o al domini que apunta al servei). Per desplegar una nova versió, torna a compilar el frontend i executa `pm2 restart smxform --update-env`.
 
 ## Professors
-Són usuaris a la BD amb `role=TEACHER`: `SEED_TEACHERS` (al `.env`) o `npm run add-teacher -- correu@inspalamos.cat`.
+Són usuaris a la BD amb `role=TEACHER`: `SEED_TEACHERS` (al `.env`) o `npm run add-teacher -- correu@inspalamos.cat`. Els administradors tenen `role=TEACHER_ADMIN`; es poden configurar amb `SEED_TEACHER_ADMINS` o crear amb `npm run add-teacher -- correu@inspalamos.cat --admin`.
 Qui entra amb @inspalamos.cat i no és professor és alumne.
+
+### Compartir pràctiques
+Les pràctiques són privades per defecte. El propietari pot compartir-ne l'accés amb un professor existent des de la biblioteca; els col·laboradors poden editar-les i revisar intents i notes. La biblioteca separa les pràctiques pròpies de les compartides. Un administrador pot consultar totes les pràctiques i filtrar-les per propietari.
+
+Les accions de Google Classroom són independents de l'accés a la pràctica: cada vinculació queda associada al professor que l'ha creada, i només aquest compte pot exportar-hi notes o retornar tasques. Altres professors amb accés poden col·laborar en la correcció, però no enviar canvis a Classroom.
+
+En actualitzar una instal·lació existent, fes una còpia de seguretat i executa `cd server && npx prisma db push` abans de reiniciar el servidor. Les vinculacions de Classroom ja existents continuen associades al propietari original de la pràctica.
 
 ### Classes de la biblioteca
 Cada entrega té una classe (assignatura) per organitzar la biblioteca del professor. A «Configuració» es pot seleccionar una classe existent o escriure'n una de nova; si es deixa en blanc, s'assigna «General». Les entregues existents i les importades també comencen a «General», i les còpies conserven la classe original. La biblioteca mostra les entregues agrupades en seccions per classe i només mostra les classes amb entregues. Aquesta etiqueta és privada de la biblioteca i no modifica els cursos de Google Classroom ni el fitxer JSON exportat.

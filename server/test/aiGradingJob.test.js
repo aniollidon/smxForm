@@ -87,6 +87,9 @@ test('grades pending answers across questions, preserves concurrent reviews and 
     assert.equal((await request('POST')).status, 202);
     await firstCall;
     assert.equal((await request('POST')).data.state, 'running');
+    await prisma.quizShare.create({ data: { quizId: quiz.id, teacherId: other.id } });
+    assert.equal((await request('POST', other.id)).data.state, 'running');
+    assert.equal((await request('GET', other.id)).data.state, 'running');
     await prisma.answer.update({ where: { id: first[0].id }, data: { needsReview: false, manuallyReviewed: true, score: 0.5, feedback: 'Manual' } });
     release();
     let job;

@@ -18,6 +18,10 @@ async function seedTeachers() {
   for (const email of emails) {
     await prisma.user.upsert({ where: { email }, update: { role: 'TEACHER' }, create: { email, role: 'TEACHER' } });
   }
+  const admins = (process.env.SEED_TEACHER_ADMINS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  for (const email of admins) {
+    await prisma.user.upsert({ where: { email }, update: { role: 'TEACHER_ADMIN' }, create: { email, role: 'TEACHER_ADMIN' } });
+  }
 }
 
 const app = express();

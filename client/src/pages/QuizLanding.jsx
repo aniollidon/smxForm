@@ -9,7 +9,7 @@ export default function QuizLanding() {
   const { slug } = useParams();
   const nav = useNavigate();
   const { data: user } = useQuery({ queryKey: ['me'], queryFn: () => api('/api/me') });
-  const isTeacher = user?.role === 'TEACHER';
+  const isTeacher = ['TEACHER', 'TEACHER_ADMIN'].includes(user?.role);
   const { data, error, isLoading } = useQuery({
     queryKey: ['quiz', slug],
     queryFn: () => api(`/api/student/quizzes/${slug}`),

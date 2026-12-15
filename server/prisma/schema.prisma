@@ -11,9 +11,11 @@ model User {
   id           Int       @id @default(autoincrement())
   email        String    @unique
   name         String?
-  role         String    @default("STUDENT") // STUDENT | TEACHER
+  role         String    @default("STUDENT") // STUDENT | TEACHER | TEACHER_ADMIN
   googleTokens String? // JSON amb tokens del professor (Classroom)
   quizzes      Quiz[]
+  quizShares   QuizShare[]
+  classroomLinks QuizClassroom[] @relation("ClassroomLinker")
   attempts     Attempt[]
   createdAt    DateTime  @default(now())
 }
@@ -41,19 +43,47 @@ model Quiz {
   groups                QuestionGroup[]
   attempts              Attempt[]
   classrooms            QuizClassroom[]
+  shares                QuizShare[]
   extensions            QuizExtension[]
   createdAt             DateTime   @default(now())
 }
 
+model QuizShare {
+  id        Int      @id @default(autoincrement())
+  quizId    Int
+  quiz      Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  teacherId Int
+  teacher   User     @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([quizId, teacherId])
+  @@index([teacherId])
+}
+
 model QuizClassroom {
-  id           Int    @id @default(autoincrement())
-  quizId       Int
-  quiz         Quiz   @relation(fields: [quizId], references: [id], onDelete: Cascade)
-  courseId     String
-  courseWorkId String
-  courseName   String @default("")
+  id                Int                    @id @default(autoincrement())
+  quizId            Int
+  quiz              Quiz                   @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  courseId          String
+  courseWorkId      String
+  courseName        String                 @default("")
+  linkedByTeacherId Int?
+  linkedByTeacher   User?                  @relation("ClassroomLinker", fields: [linkedByTeacherId], references: [id], onDelete: Restrict)
+  exports           ClassroomGradeExport[]
 
   @@unique([quizId, courseId])
+}
+
+model ClassroomGradeExport {
+  id              Int           @id @default(autoincrement())
+  attemptId       Int
+  attempt         Attempt       @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  quizClassroomId Int
+  quizClassroom   QuizClassroom @relation(fields: [quizClassroomId], references: [id], onDelete: Cascade)
+  exportedAt      DateTime      @default(now())
+  exportedScore   Float
+
+  @@unique([attemptId, quizClassroomId])
 }
 
 // Pròrroga manual del termini per a un alumne concret; només pot allargar, mai escurçar.
@@ -131,6 +161,7 @@ model Attempt {
   status      String    @default("IN_PROGRESS") // IN_PROGRESS | SUBMITTED | NEEDS_REVIEW | GRADED
   exportedAt  DateTime?
   exportedScore Float?
+  classroomExports ClassroomGradeExport[]
   gradedVersion Int       @default(0)
   classroomSyncLinks String? // vincles existents quan s'ha enviat, per no sincronitzar intents antics
   answers     Answer[]

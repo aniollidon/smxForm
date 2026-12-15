@@ -1,6 +1,6 @@
 const { google } = require('googleapis');
 const prisma = require('../db');
-const { pickExportTargets } = require('./exportPlan');
+const { pickExportTargets, sameScore } = require('./exportPlan');
 
 const CLASSROOM_SCOPES = [
   'https://www.googleapis.com/auth/classroom.courses.readonly',
@@ -58,8 +58,8 @@ async function listCourses(teacherId) {
 }
 
 // Crea una tasca (esborrany) amb el mateix nom que el quiz
-async function createCourseWork(quiz, courseId, link) {
-  const c = await classroomFor(quiz.teacherId);
+async function createCourseWork(quiz, courseId, link, teacherId) {
+  const c = await classroomFor(teacherId);
   const r = await c.courses.courseWork.create({
     courseId,
     requestBody: {
@@ -72,6 +72,11 @@ async function createCourseWork(quiz, courseId, link) {
     },
   });
   return r.data.id;
+}
+
+async function verifyCourseWork(teacherId, courseId, courseWorkId) {
+  const c = await classroomFor(teacherId);
+  await c.courses.courseWork.get({ courseId, id: courseWorkId });
 }
 
 function dueDateOf(cw) {
@@ -294,9 +299,12 @@ async function checkStudentAccess(quiz, email) {
   const links = await prisma.quizClassroom.findMany({ where: { quizId: quiz.id } });
   if (!links.length) return { ok: true };
   const extensions = await prisma.quizExtension.findMany({ where: { quizId: quiz.id } });
-  const c = await classroomFor(quiz.teacherId);
+  const clients = new Map();
   let firstReason = null;
   for (const link of links) {
+    const teacherId = link.linkedByTeacherId ?? quiz.teacherId;
+    if (!clients.has(teacherId)) clients.set(teacherId, await classroomFor(teacherId));
+    const c = clients.get(teacherId);
     const submission = await studentSubmission(c, link, email);
     if (!submission) continue;
     const extension = extensionFor(extensions, email, submission.userId);
@@ -309,32 +317,51 @@ async function checkStudentAccess(quiz, email) {
 
 // Exporta nota (millor o última) de cada alumne al curs o cursos on és.
 // `onEvent` rep l'inici i el resultat de cada alumne; `shouldStop` permet cancel·lar entre alumnes.
-async function exportGrades(quizId, { returnToStudents = false, skipUnchanged = false, onEvent = () => {}, shouldStop = () => false } = {}) {
+async function exportGrades(quizId, { teacherId, returnToStudents = false, skipUnchanged = false, onEvent = () => {}, shouldStop = () => false } = {}) {
   const quiz = await prisma.quiz.findUnique({ where: { id: quizId } });
-  const links = await prisma.quizClassroom.findMany({ where: { quizId } });
-  if (!links.length) {
+  const allLinks = await prisma.quizClassroom.findMany({ where: { quizId } });
+  if (!allLinks.length) {
     const e = new Error('El quiz no està vinculat a cap tasca');
     e.status = 409;
     throw e;
   }
+  const links = allLinks.filter((link) => (link.linkedByTeacherId ?? quiz.teacherId) === teacherId);
+  if (!links.length) {
+    const e = new Error('Només el professor que ha creat la vinculació pot exportar notes o retornar tasques');
+    e.status = 403;
+    throw e;
+  }
   const attempts = await prisma.attempt.findMany({
     where: { quizId, score: { not: null }, status: { in: ['SUBMITTED', 'GRADED'] } },
-    include: { user: true },
+    include: {
+      user: true,
+      classroomExports: { where: { quizClassroomId: { in: links.map((link) => link.id) } } },
+    },
     orderBy: { submittedAt: 'asc' },
   });
-  // Reprendre només té sentit si no s'han de retornar les tasques: retornar no es pot detectar a la BD.
-  const targets = pickExportTargets(quiz, attempts, { skipUnchanged: skipUnchanged && !returnToStudents });
+  const targets = pickExportTargets(quiz, attempts);
+  const shouldExportLink = (attempt, link) => {
+    if (returnToStudents || !skipUnchanged) return true;
+    const saved = attempt.classroomExports.find((entry) => entry.quizClassroomId === link.id);
+    const legacy = !saved && allLinks.length === 1 && link.linkedByTeacherId == null
+      && quiz.teacherId === teacherId && attempt.exportedAt
+      ? { exportedScore: attempt.exportedScore }
+      : null;
+    return !sameScore((saved || legacy)?.exportedScore, attempt.score);
+  };
+  const skippedCount = targets.filter(({ attempt }) => !links.some((link) => shouldExportLink(attempt, link))).length;
   const total = targets.length;
-  onEvent({ type: 'start', total, skipped: targets.filter((t) => t.skip).length, courses: links.length, courseNames: links.map((l) => l.courseName || l.courseId) });
-  const c = await classroomFor(quiz.teacherId);
+  onEvent({ type: 'start', total, skipped: skippedCount, courses: links.length, courseNames: links.map((l) => l.courseName || l.courseId) });
+  const c = await classroomFor(teacherId);
   const results = [];
-  for (const [index, { attempt: a, skip }] of targets.entries()) {
+  for (const [index, { attempt: a }] of targets.entries()) {
     if (shouldStop()) {
       onEvent({ type: 'stopped', index, total });
       break;
     }
     const name = a.user.name || '';
-    if (skip) {
+    const pendingLinks = links.filter((link) => shouldExportLink(a, link));
+    if (!pendingLinks.length) {
       results.push({ email: a.user.email, name, score: a.score, ok: true, skipped: true });
       onEvent({ type: 'studentDone', index: index + 1, total, email: a.user.email, name, score: a.score, ok: true, skipped: true, ms: 0 });
       continue;
@@ -343,7 +370,7 @@ async function exportGrades(quizId, { returnToStudents = false, skipUnchanged = 
     const startedAt = Date.now();
     try {
       let exported = 0;
-      for (const link of links) {
+      for (const link of pendingLinks) {
         const sub = await studentSubmission(c, link, a.user.email);
         if (!sub) continue;
         await c.courses.courseWork.studentSubmissions.patch({
@@ -361,6 +388,11 @@ async function exportGrades(quizId, { returnToStudents = false, skipUnchanged = 
             requestBody: {},
           });
         }
+        await prisma.classroomGradeExport.upsert({
+          where: { attemptId_quizClassroomId: { attemptId: a.id, quizClassroomId: link.id } },
+          update: { exportedAt: new Date(), exportedScore: a.score },
+          create: { attemptId: a.id, quizClassroomId: link.id, exportedScore: a.score },
+        });
         exported++;
       }
       if (!exported) throw new Error('Sense submission');
@@ -382,6 +414,7 @@ module.exports = {
   listStudents,
   missingRosterScope,
   createCourseWork,
+  verifyCourseWork,
   checkStudentAccess,
   exportGrades,
   latestDeadline,

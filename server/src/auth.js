@@ -111,7 +111,7 @@ router.post('/impersonate/stop', async (req, res, next) => {
     const teacherId = impersonatorId(req);
     if (!teacherId) return res.status(400).json({ error: 'No estàs veient com a cap alumne' });
     const teacher = await prisma.user.findUnique({ where: { id: teacherId } });
-    if (!teacher || teacher.role !== 'TEACHER') {
+    if (!teacher || !['TEACHER', 'TEACHER_ADMIN'].includes(teacher.role)) {
       delete req.session.impersonatorId;
       return res.status(403).json({ error: 'No autoritzat' });
     }
@@ -180,7 +180,7 @@ function requireAuth(req, res, next) {
 }
 function requireTeacher(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'No autenticat' });
-  if (req.user.role !== 'TEACHER') return res.status(403).json({ error: 'Només professors' });
+  if (!['TEACHER', 'TEACHER_ADMIN'].includes(req.user.role)) return res.status(403).json({ error: 'Només professors' });
   next();
 }
 
