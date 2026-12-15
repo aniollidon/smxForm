@@ -16,6 +16,16 @@ npm install && npx prisma db push
 npm run dev                          # API a :3001
 cd ../client && npm install && npm run dev   # web a :5173
 ```
+
+### Provar rols virtuals en local
+Per provar l’alumne, el professor i l’administrador sense Google, prepara una base de dades temporal i activa l’inici de sessió de desenvolupament en una terminal:
+```
+cd server
+DATABASE_URL="file:/tmp/palamform-virtuals.db" npx prisma db push
+DATABASE_URL="file:/tmp/palamform-virtuals.db" DEV_LOGIN=1 NODE_ENV=development BASE_URL=http://localhost:5173 ALLOWED_DOMAIN=local.test SEED_TEACHERS= SEED_TEACHER_ADMINS= CLASSROOM_STUDENT_TURN_IN=0 GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= npm run dev
+```
+En una segona terminal, executa `cd client && npm run dev`. A la pàgina d’inici de sessió hi ha accessos per a cada rol virtual. Aquestes rutes només s’activen amb `DEV_LOGIN=1` fora de producció; no ho activis en un entorn públic.
+
 Producció: `cd client && npm run build` i `NODE_ENV=production npm start` a `server` (serveix `client/dist`).
 
 ## Producció amb PM2

@@ -94,6 +94,20 @@ if (devLogin) {
       next(e);
     }
   });
+  router.get('/dev-admin', async (req, res, next) => {
+    try {
+      const email = `prova.admin@${domain()}`.toLowerCase();
+      const user = await prisma.user.upsert({
+        where: { email },
+        update: { role: 'TEACHER_ADMIN' },
+        create: { email, name: 'Administrador prova', role: 'TEACHER_ADMIN' },
+      });
+      delete req.session.impersonatorId;
+      req.login(user, (err) => (err ? next(err) : res.redirect(safeNext(req.query.next || '/t'))));
+    } catch (e) {
+      next(e);
+    }
+  });
 }
 
 router.post('/logout', (req, res) => {

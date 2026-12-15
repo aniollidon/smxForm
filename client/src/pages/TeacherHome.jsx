@@ -39,7 +39,7 @@ function QuizSharePanel({ quiz, onClose }) {
       </div>
       <form className="row" onSubmit={(event) => { event.preventDefault(); addShare.mutate(); }}>
         <label className="visually-hidden" htmlFor={`share-email-${quiz.id}`}>Correu del professor</label>
-        <input id={`share-email-${quiz.id}`} type="email" required maxLength={254} placeholder="correu@inspalamos.cat" value={email} onChange={(event) => setEmail(event.target.value)} />
+        <input id={`share-email-${quiz.id}`} className="teacher-action-input" type="email" required maxLength={254} placeholder="correu@inspalamos.cat" value={email} onChange={(event) => setEmail(event.target.value)} />
         <button disabled={!email.trim() || addShare.isPending}>{addShare.isPending ? 'Compartint…' : 'Comparteix'}</button>
       </form>
       {addShare.error && <p className="error">{addShare.error.message}</p>}
@@ -70,6 +70,13 @@ export default function TeacherHome() {
   const { data: user } = useQuery({ queryKey: ['me'], queryFn: () => api('/api/me') });
   const { data, isLoading, isError, error } = useQuery({ queryKey: ['quizzes'], queryFn: () => api('/api/teacher/quizzes') });
   const isAdmin = user?.role === 'TEACHER_ADMIN';
+  const [libraryTab, setLibraryTab] = useState(null);
+  const libraryTabs = isAdmin
+    ? [{ id: 'own', label: 'Les meves entregues' }, { id: 'all', label: 'Totes les entregues' }]
+    : [{ id: 'own', label: 'Les meves entregues' }, { id: 'shared', label: 'Compartides amb mi' }];
+  const activeLibraryTab = libraryTabs.some((tab) => tab.id === libraryTab)
+    ? libraryTab
+    : isAdmin ? 'all' : 'own';
   const [shareQuizId, setShareQuizId] = useState(null);
   const [adminSearch, setAdminSearch] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('');
@@ -218,7 +225,7 @@ export default function TeacherHome() {
       <WorkspaceHero eyebrow="ESPAI PROFESSORAT" title={isAdmin ? 'Activitats del centre' : 'Les teves entregues'} description="Dissenya, publica i revisa activitats." />
       <div className="card row create-panel">
         <div className="create-panel-label"><span className="eyebrow">NOVA ACTIVITAT</span><span>Comença una entrega</span></div>
-        <input type="text" style={{ flex: 1, width: 'auto' }} placeholder="Títol de la nova entrega" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <input className="teacher-action-input" type="text" style={{ flex: 1, width: 'auto' }} placeholder="Títol de la nova entrega" value={title} onChange={(e) => setTitle(e.target.value)} />
         <button disabled={!title.trim() || create.isPending} onClick={() => create.mutate()}>Crea entrega <span aria-hidden="true">↗</span></button>
       </div>
       <div className="row import-tools">
@@ -227,12 +234,25 @@ export default function TeacherHome() {
         <FormatMenu />
         {importMessage && <span className="error">{importMessage}</span>}
       </div>
-      <div className="panel-heading list-heading"><div><span className="eyebrow">BIBLIOTECA</span><h2>{isAdmin ? 'Totes les activitats' : 'Biblioteca'}</h2></div><span className="panel-index">02 / GESTIÓ</span></div>
+      <div className="panel-heading list-heading"><div><span className="eyebrow">BIBLIOTECA</span><h2>Biblioteca</h2></div><span className="panel-index">02 / GESTIÓ</span></div>
+      <div className="library-tabs" role="group" aria-label="Seccions de la biblioteca">
+        {libraryTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className="library-tab"
+            aria-pressed={activeLibraryTab === tab.id}
+            onClick={() => setLibraryTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
       {isLoading && <p>Carregant…</p>}
       {isError && <p className="error">No s’han pogut carregar les entregues: {error.message}</p>}
-      {isAdmin && data?.length > 0 && (
+      {isAdmin && activeLibraryTab === 'all' && data?.length > 0 && (
         <div className="row admin-library-filters">
-          <label>Cerca<input value={adminSearch} onChange={(event) => setAdminSearch(event.target.value)} placeholder="Títol, assignatura o professor" /></label>
+          <label>Cerca<input className="teacher-action-input admin-library-search-input" type="search" value={adminSearch} onChange={(event) => setAdminSearch(event.target.value)} placeholder="Títol, assignatura o professor" /></label>
           <label>Propietari
             <select value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)}>
               <option value="">Tots</option>
@@ -241,17 +261,18 @@ export default function TeacherHome() {
           </label>
         </div>
       )}
-      {!isLoading && !isError && isAdmin && !data?.length && <div className="card empty-state">Encara no hi ha cap activitat.</div>}
-      {!isLoading && !isError && isAdmin && !!data?.length && (
+      {!isLoading && !isError && isAdmin && activeLibraryTab === 'own' && (
+        ownQuizzes.length ? renderQuizGroups(ownQuizzes) : <div className="card empty-state">Encara no has creat cap activitat.</div>
+      )}
+      {!isLoading && !isError && isAdmin && activeLibraryTab === 'all' && !data?.length && <div className="card empty-state">Encara no hi ha cap activitat.</div>}
+      {!isLoading && !isError && isAdmin && activeLibraryTab === 'all' && !!data?.length && (
         adminQuizzes.length ? renderQuizGroups(adminQuizzes, { showOwner: true }) : <div className="card empty-state">No hi ha activitats que coincideixin amb els filtres.</div>
       )}
-      {!isLoading && !isError && !isAdmin && (
-        <>
-          <div className="panel-heading list-heading"><div><span className="eyebrow">TEVES</span><h2>Les meves activitats</h2></div></div>
-          {ownQuizzes.length ? renderQuizGroups(ownQuizzes) : <div className="card empty-state">Encara no has creat cap activitat.</div>}
-          <div className="panel-heading list-heading"><div><span className="eyebrow">COL·LABORACIÓ</span><h2>Compartides amb mi</h2></div></div>
-          {sharedQuizzes.length ? renderQuizGroups(sharedQuizzes, { showOwner: true }) : <div className="card empty-state">No tens activitats compartides.</div>}
-        </>
+      {!isLoading && !isError && !isAdmin && activeLibraryTab === 'own' && (
+        ownQuizzes.length ? renderQuizGroups(ownQuizzes) : <div className="card empty-state">Encara no has creat cap activitat.</div>
+      )}
+      {!isLoading && !isError && !isAdmin && activeLibraryTab === 'shared' && (
+        sharedQuizzes.length ? renderQuizGroups(sharedQuizzes, { showOwner: true }) : <div className="card empty-state">No tens activitats compartides.</div>
       )}
       <ExportProgressDialog
         open={exportJob.open}
