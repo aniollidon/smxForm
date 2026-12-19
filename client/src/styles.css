@@ -113,7 +113,7 @@ p { line-height: 1.65; }
 .take-quiz-save-state { margin: 0; color: #a7a7a7; font-size: 12px; }
 .take-quiz-save-state.is-error { color: #ff858d; }
 .take-quiz-question-prompt { -webkit-user-select: none; user-select: none; }
-.quiz-llm-guard { color: #777; font-size: 8px; opacity: 0.35; font-weight: 400; vertical-align: baseline; user-select: text; }
+.quiz-llm-guard { color: #cfcfcf; font-size: 8px; opacity: 0.35; font-weight: 400; vertical-align: baseline; user-select: text; }
 .question-input-field { min-width: 0; flex: 1 1 auto; }
 .numeric-answer-error { color: #dc2626; font-size: 11px; }
 .paste-blocked-message { display: block; margin-top: 6px; color: #f0c978; font-size: 12px; }
